@@ -16,7 +16,7 @@ from .nodes import NodeWriter
 COLOR, UV = "Col", "UVMap"
 _MARK = 'open_brush'
 _SHELL = "open_brush_shell"
-_MAX_GLOW = 5  # Open Brush's glow goes into the thousands, for its bloom effect
+_MAX_GLOW = 3  # Open Brush's glow goes into the thousands, for its bloom effect
 
 
 def _load_image(file):
@@ -132,18 +132,20 @@ _MATERIAL_SOURCES = {
 }
 
 
-def _linear(channels):
+def _linear(channels, opacity=ONE):
     """Turns display colors into the linear light Blender uses, keeping anything over 1 as extra brightness."""
     result = []
     for x in channels:
-        glow = make('min', make('max', x, ONE), const(_MAX_GLOW))
-        result.append(make('mul', make('to_linear', make('min', make('max', x, ZERO), ONE)), glow))
+        shown = make('mul', make('min', make('max', x, ZERO), ONE), opacity)
+        extra = make('sub', make('min', make('max', x, ONE), const(_MAX_GLOW)), ONE)
+        glow = make('add', make('mul', extra, make('min', opacity, ONE)), ONE)
+        result.append(make('mul', make('to_linear', shown), glow))
     return result
 
 
 def _surface_shader(w, surface):
     """A Principled BSDF, or just emission for brushes that ignore lights."""
-    emission = _linear(surface.emission)
+    emission = _linear(surface.emission, surface.opacity)
     if surface.normal is None:
         node = w.new('ShaderNodeEmission', 30)
         w.connect(w.combine(*emission, 'ShaderNodeCombineColor'), node.inputs['Color'])

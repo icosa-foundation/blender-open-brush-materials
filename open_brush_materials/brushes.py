@@ -14,7 +14,8 @@ from .glsl import DISCARDED, Shader, Value, matrix, scalar, vector
 DATA = Path(__file__).parent / "data"
 
 # Color channels are display values (sRGB), which is what Open Brush works in.
-Surface = namedtuple('Surface', 'base specular gloss normal emission alpha blend groups')
+# `alpha` is how much of what's behind is hidden. `opacity` only scales the light a brush adds.
+Surface = namedtuple('Surface', 'base specular gloss normal emission opacity alpha blend groups')
 Motion = namedtuple('Motion', 'position groups')
 
 # How long ago strokes were painted. Brushes that settle after being painted have settled.
@@ -40,6 +41,8 @@ vec3 recreateCorner(vec3 center, float corner, float rotation, float size) {
 }
 """
 _BRUSH_FRAGMENT_OVERRIDES = {
+    # Leaves the alpha to the blending, so brightness is limited before it's faded out
+    'Embers': "void main() { fragColor = 2.0 * v_color * u_TintColor * texture(u_MainTex, v_texcoord0); }",
     '3D Printing Brush': """void main() {
         fragColor = vec4(Lit(normalize(cross(dFdx(v_position), dFdy(v_position))), v_color.rgb, vec3(0.0), 0.0), 1.0); }""",
     'LeakyPen': "vec3 computeSimpleLighting(vec3 normal, vec3 albedo) { return Lit(normal, albedo, vec3(0.0), 0.0); }",
@@ -82,8 +85,6 @@ def _uniforms(brush):
     seconds = symbol('time')
     values = {
         'u_time': vector([make('mul', seconds, const(scale)) for scale in (0.05, 1, 2, 3)]),
-        'u_isTiltInput': Value('bool', [ONE]),
-        'u_isNewTiltExporter': Value('bool', [ZERO]),
         'u_DraftingVisibility01': scalar(1),
         'u_ambient_light_color': vector([ZERO] * 4),
         'u_SceneLight_0_color': vector([ONE] * 4),
@@ -102,8 +103,10 @@ def _uniforms(brush):
             values[name] = Value('bool', [const(value)])
         else:
             values[name] = vector(value if isinstance(value, list) else [value])
-    if 'u_A2CEnabled' in values:
-        values['u_A2CEnabled'] = scalar(0)  # Softens edges with multisampling, which Blender doesn't have
+    # These replace the brushes' own values
+    values['u_isTiltInput'] = Value('bool', [ONE])
+    values['u_isNewTiltExporter'] = Value('bool', [ZERO])
+    values['u_A2CEnabled'] = scalar(0)  # Softens edges with multisampling, which Blender doesn't have
     for name in brush['textures']:
         values[name] = Value('sampler2D', None, name)
     return values
@@ -230,12 +233,12 @@ def compile_surface(name) -> Surface:
     shown = make('sub', ONE, result[DISCARDED].parts[0])
     if brush['blend'] in ('add', 'alpha'):
         shown = make('mul', shown, alpha)
+    opacity = ONE
     if brush['blend'].startswith('add'):
-        emission = [make('mul', e, shown) for e in emission]
         base = [make('mul', e, shown) for e in base]
         specular = [make('mul', e, shown) for e in specular]
-        shown = ONE
-    return Surface(list(base), list(specular), gloss, normal, list(emission), shown, brush['blend'], groups)
+        opacity, shown = shown, ONE
+    return Surface(list(base), list(specular), gloss, normal, list(emission), opacity, shown, brush['blend'], groups)
 
 
 @functools.cache
