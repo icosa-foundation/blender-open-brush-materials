@@ -285,6 +285,7 @@ def _camera_up(w):
 _MOTION_SOURCES = {
     'color': _geometry_color,
     'uv': lambda w: _split(w, _attribute(w, UV).outputs['Attribute']),
+    'uv1': lambda w: _split(w, _attribute(w, "texcoord1").outputs['Attribute']),
     'texcoord0': lambda w: _split(w, _attribute(w, "texcoord0").outputs['Attribute']),
     'texcoord1': lambda w: _y_up(w, _attribute(w, "texcoord1").outputs['Attribute']),
     'time': lambda w: [w.new('GeometryNodeInputSceneTime').outputs['Seconds']],
@@ -296,16 +297,17 @@ _MOTION_SOURCES = {
 }
 
 
-def get_motion(name_or_guid):
+def get_motion(name_or_guid, baked=False):
     """Creates the Geometry Nodes that move a brush's points. None if the brush doesn't need any."""
     name = find_brush(name_or_guid)
-    if name is None or not (name in SHELLS or compile_motion(name)):
+    if name is None or not (name in SHELLS or compile_motion(name, baked)):
         return None
+    label = f"{name} (baked)" if baked and name not in SHELLS else name
     for group in bpy.data.node_groups:
-        if group.bl_idname == 'GeometryNodeTree' and group.get('open_brush_motion') == name and group.library is None:
+        if group.bl_idname == 'GeometryNodeTree' and group.get('open_brush_motion') == label and group.library is None:
             return group
-    group = bpy.data.node_groups.new(f"OpenBrush_{name}", 'GeometryNodeTree')
-    group['open_brush_motion'] = name
+    group = bpy.data.node_groups.new(f"OpenBrush_{label}", 'GeometryNodeTree')
+    group['open_brush_motion'] = label
     group.is_modifier = True
     group.interface.new_socket("Geometry", in_out='INPUT', socket_type='NodeSocketGeometry')
     group.interface.new_socket("Geometry", in_out='OUTPUT', socket_type='NodeSocketGeometry')
@@ -315,7 +317,7 @@ def get_motion(name_or_guid):
         results = [start.outputs[0], _add_shell(group, start.outputs[0], SHELLS[name])]
     else:
         results = []
-        motions = compile_motion(name)
+        motions = compile_motion(name, baked)
         w = NodeWriter(group, _MOTION_SOURCES, motions[0].groups)
         for motion in motions:
             x, y, z = motion.position
@@ -348,14 +350,17 @@ def _add_shell(group, geometry, size):
     return move.outputs[0]
 
 
-def apply_brush(ob, name_or_guid) -> bool:
-    """Gives a mesh object a brush's material, and its movement if it has any. False if the brush is unknown."""
+def apply_brush(ob, name_or_guid, baked=False) -> bool:
+    """Gives a mesh object a brush's material, and its movement if it has any. False if the brush is unknown.
+
+    `baked` is for shapes in glTF files from newer versions of Open Brush, which already have some movement applied.
+    """
     material = get_material(name_or_guid)
     if material is None:
         return False
     ob.data.materials.clear()
     ob.data.materials.append(material)
-    motion = get_motion(name_or_guid)
+    motion = get_motion(name_or_guid, baked)
     for modifier in [m for m in ob.modifiers if m.type == 'NODES' and m.node_group and m.node_group.get('open_brush_motion')]:
         ob.modifiers.remove(modifier)
     if motion is not None:

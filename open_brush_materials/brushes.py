@@ -32,11 +32,11 @@ vec3 recreateCorner(vec3 center, float corner, float rotation, float size) {
   float c = cos(rotation);
   float s = sin(rotation);
   vec3 forward = center - ob_camera_position;
-  vec3 right = normalize(cross(ob_camera_up, forward));
-  vec3 up = normalize(cross(forward, right));
-  float fUp = float(corner == 2.0 || corner == 3.0) * 2.0 - 1.0;
-  float fRight = float(corner == 1.0 || corner == 3.0) * 2.0 - 1.0;
-  vec2 rotated = vec2(c * fRight - s * fUp, s * fRight + c * fUp) * size;
+  vec3 right = normalize(cross(forward, ob_camera_up));
+  vec3 up = normalize(cross(right, forward));
+  float fUp = float(corner == 0.0 || corner == 1.0) * 2.0 - 1.0;
+  float fRight = float(corner == 0.0 || corner == 2.0) * 2.0 - 1.0;
+  vec2 rotated = vec2(c * fRight + s * fUp, c * fUp - s * fRight) * size;
   return center + right * rotated.x + up * rotated.y;
 }
 """
@@ -48,8 +48,22 @@ _BRUSH_FRAGMENT_OVERRIDES = {
     'LeakyPen': "vec3 computeSimpleLighting(vec3 normal, vec3 albedo) { return Lit(normal, albedo, vec3(0.0), 0.0); }",
 }
 
+# These expect V to be counted from the bottom in .tilt files, but it's always from the top here
+_V_FROM_TOP = {'Plasma', 'Sparks'}
+
 # Brushes drawn more than once, with different settings each time
 PASSES = {'Electricity': [{'u_DisplacementMod': 1.0}, {'u_DisplacementMod': 1.333}, {'u_DisplacementMod': 1.77}]}
+
+# Brushes that are left as they are in newer glTF files. The movement in the first line's shaders never changes,
+# so it's all been applied. The others don't have everything they need to move.
+_BAKED_STILL = {'DoubleTaperedFlat', 'DoubleTaperedMarker', 'MylarTube', 'Rain', 'Sparks',
+                'Electricity', 'WaveformParticles'}
+
+# Movement that newer glTF files have already applied, but the shaders apply again. Times the normal and the radius.
+_UNBAKE = {
+    'BubbleWand': "sin(a_texcoord0.x * 3.14159)",
+    'Disco': "0.6 * pow(sin(a_texcoord0.x * 10.0 + mod(1.0 - a_texcoord0.y, 1.0) * 10.0), 2.0)",
+}
 
 # Brushes with a black surface inside a slightly bigger colored one that only shows its far side
 SHELLS = {'TubeToonInverted': 0.005}
@@ -81,7 +95,7 @@ def _symbols(name, count):
     return vector([symbol(name, i) for i in range(count)])
 
 
-def _uniforms(brush):
+def _uniforms(brush, baked=False):
     seconds = symbol('time')
     values = {
         'u_time': vector([make('mul', seconds, const(scale)) for scale in (0.05, 1, 2, 3)]),
@@ -104,18 +118,18 @@ def _uniforms(brush):
         else:
             values[name] = vector(value if isinstance(value, list) else [value])
     # These replace the brushes' own values
-    values['u_isTiltInput'] = Value('bool', [ONE])
-    values['u_isNewTiltExporter'] = Value('bool', [ZERO])
+    values['u_isTiltInput'] = Value('bool', [const(not baked)])
+    values['u_isNewTiltExporter'] = Value('bool', [const(baked)])
     values['u_A2CEnabled'] = scalar(0)  # Softens edges with multisampling, which Blender doesn't have
     for name in brush['textures']:
         values[name] = Value('sampler2D', None, name)
     return values
 
 
-def _attributes(name):
+def _attributes(name, baked=False):
     # The shaders count V from the top of the texture and Blender counts from the bottom
     u, v = symbol('uv', 0), make('sub', ONE, symbol('uv', 1))
-    if name == 'LeakyPen':
+    if baked or name == 'LeakyPen':
         second = vector([symbol('uv1', 0), make('sub', ONE, symbol('uv1', 1)), ZERO, ZERO])
     else:
         second = vector([*(symbol('texcoord1', i) for i in range(3)), const(-_AGE)])
@@ -128,7 +142,7 @@ def _attributes(name):
         'a_tangent': vector([ONE, ZERO, ZERO, ONE]),
         'a_color': color,
         'color': color,
-        'a_texcoord0': vector([u, v, symbol('texcoord0', 2), const(-_AGE)]),
+        'a_texcoord0': vector([u, v, ZERO if baked else symbol('texcoord0', 2), const(-_AGE)]),
         'a_texcoord1': second,
         'gl_VertexID': Value('int', [symbol('vertex')]),
     }
@@ -194,6 +208,11 @@ class _Lights:
         return vector([make('sub', make('mul', x[i], y[j]), make('mul', x[j], y[i])) for i, j in ((1, 2), (2, 0), (0, 1))])
 
 
+def is_particle(name) -> bool:
+    """Whether a brush keeps the center of each particle in the place of normals."""
+    return 'recreateCorner' in _read(load_brushes()[name]['vertex'])
+
+
 @functools.cache
 def compile_surface(name) -> Surface:
     """What a brush's material does."""
@@ -204,6 +223,8 @@ def compile_surface(name) -> Surface:
 
     fragment = Shader(_read(brush['fragment']), _BRUSH_FRAGMENT_OVERRIDES.get(name, ''))
     values = _uniforms(brush)
+    if name in _V_FROM_TOP:
+        values['u_isTiltInput'] = Value('bool', [ZERO])
     values.update({key: value for key, value in varyings.items() if key.startswith('v_')})
     # Take these from the surface being drawn, which has already moved
     values.update({
@@ -242,14 +263,22 @@ def compile_surface(name) -> Surface:
 
 
 @functools.cache
-def compile_motion(name) -> list:
-    """Where a brush's shader moves its points to, once for each time it's drawn. Empty if it leaves them alone."""
+def compile_motion(name, baked=False) -> list:
+    """Where a brush's shader moves its points to, once for each time it's drawn. Empty if it leaves them alone.
+
+    `baked` is for shapes in glTF files from newer versions of Open Brush, which already have some movement applied.
+    """
+    if baked and name in _BAKED_STILL:
+        return []
     brush = load_brushes()[name]
     results = []
     for changes in PASSES.get(name, [{}]):
         shader = Shader(_read(brush['vertex']), 'uniform vec3 ob_camera_position; uniform vec3 ob_camera_up;' + _VERTEX_OVERRIDES)
-        values = {**_uniforms(brush), **_attributes(name), **{k: scalar(v) for k, v in changes.items()}}
+        values = {**_uniforms(brush, baked), **_attributes(name, baked), **{k: scalar(v) for k, v in changes.items()}}
         values = _fit(shader, values)
+        if baked and name in _UNBAKE:
+            undo = Shader(f"void main() {{ gl_Position = a_position - vec4(a_normal * a_texcoord1.x * {_UNBAKE[name]}, 0.0); }}", '')
+            values['a_position'] = undo.run(dict(values))['gl_Position']
         position = shader.run(values)['gl_Position'].parts[:3]
         results.append(Motion(position, shader.groups))
     still = _symbols('position', 3).parts
