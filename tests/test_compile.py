@@ -26,7 +26,7 @@ class CompileTest(unittest.TestCase):
             with self.subTest(name):
                 s = brushes.compile_surface(name)
                 roots = [*s.base, *s.specular, s.gloss, *s.emission, s.opacity, s.alpha]
-                for motion in brushes.compile_motion(name):
+                for motion in brushes.compile_motion(name) + brushes.compile_motion(name, baked=True):
                     roots += motion.position
                 for value in expr.evaluate(roots, number):
                     self.assertTrue(math.isfinite(value))
@@ -47,6 +47,17 @@ class CompileTest(unittest.TestCase):
         self.assertEqual(len(brushes.compile_motion("Electricity")), 3)
         for name in ("Embers", "Snow", "Bubbles", "WaveformParticles"):
             self.assertEqual(len(brushes.compile_motion(name)), 1)
+
+    def test_baked_shapes_are_not_moved_twice(self):
+        """At the time newer glTF files are baked, brushes should stay where they are."""
+        self.assertEqual(brushes.compile_motion("Sparks", baked=True), [])
+        for name, seconds in (("Disco", 0), ("KeijiroTube", 1)):
+            motion, = brushes.compile_motion(name, baked=True)
+            def values(op, args):
+                # Halfway across, as Open Brush counts V from the other side when baking
+                return {'time': seconds, 'uv': 0.5}.get(args[0], number(op, args))
+            for i, value in enumerate(expr.evaluate(motion.position, values)):
+                self.assertAlmostEqual(value, 0.3 + 0.1 * i, places=5)
 
     def test_glsl(self):
         shader = Shader("""

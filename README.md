@@ -10,7 +10,7 @@ The shaders come from [three-icosa](https://github.com/icosa-foundation/three-ic
 There are 105 brushes.
 
 This is a Python package for other add-ons to include, not an add-on.
-[blender-tilt-importer](https://github.com/icosa-foundation/blender-tilt-importer) uses it for `.tilt` files.
+[blender-tilt-importer](https://github.com/icosa-foundation/blender-tilt-importer) uses it for `.tilt` and glTF files.
 
 ## Use
 
@@ -24,6 +24,9 @@ apply_brush(mesh_object, "OilPaint")  # Or the brush's GUID
 
 It returns `False` if it doesn't know the brush. `get_material` and `get_motion` give you the material and the
 node group without applying them.
+
+Newer versions of Open Brush apply some of the brushes' movement to the shapes in glTF files. Use `baked=True` for
+those, with `TEXCOORD_1` in `texcoord1`.
 
 Meshes need these attributes. Anything that isn't there counts as zero.
 
