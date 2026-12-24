@@ -16,7 +16,7 @@ from .nodes import NodeWriter
 COLOR, UV = "Col", "UVMap"
 _MARK = 'open_brush'
 _SHELL = "open_brush_shell"
-_MAX_GLOW = 3  # Open Brush's glow goes into the thousands, for its bloom effect
+_MAX_GLOW = 10  # Open Brush goes into the thousands, but that would light up everything nearby in Cycles
 
 
 def _load_image(file):
@@ -133,19 +133,25 @@ _MATERIAL_SOURCES = {
 
 
 def _linear(channels, opacity=ONE):
-    """Turns display colors into the linear light Blender uses, keeping anything over 1 as extra brightness."""
+    """Turns display colors into the linear light Blender uses."""
+    return [make('to_linear', make('mul', make('min', make('max', x, ZERO), ONE), opacity)) for x in channels]
+
+
+def _glowing(channels, opacity):
+    """The same, but keeping anything over 1 as extra brightness for the glow."""
+    brightest = make('max', make('max', make('max', *channels[:2]), channels[2]), ONE)
+    # Dim all the channels together, or bright colors would glow white
+    scale = make('div', make('min', brightest, const(_MAX_GLOW)), brightest)
     result = []
-    for x in channels:
-        shown = make('mul', make('min', make('max', x, ZERO), ONE), opacity)
-        extra = make('sub', make('min', make('max', x, ONE), const(_MAX_GLOW)), ONE)
-        glow = make('add', make('mul', extra, make('min', opacity, ONE)), ONE)
-        result.append(make('mul', make('to_linear', shown), glow))
+    for x, shown in zip(channels, _linear(channels, opacity)):
+        extra = make('sub', make('max', make('mul', x, scale), ONE), ONE)
+        result.append(make('mul', shown, make('add', make('mul', extra, make('min', opacity, ONE)), ONE)))
     return result
 
 
 def _surface_shader(w, surface):
     """A Principled BSDF, or just emission for brushes that ignore lights."""
-    emission = _linear(surface.emission, surface.opacity)
+    emission = _glowing(surface.emission, surface.opacity)
     if surface.normal is None:
         node = w.new('ShaderNodeEmission', 30)
         w.connect(w.combine(*emission, 'ShaderNodeCombineColor'), node.inputs['Color'])

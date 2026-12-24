@@ -41,7 +41,9 @@ blender-tilt-importer makes its meshes.
 
 - **Set the view transform to Standard** (Render Properties > Color Management). Open Brush's colors look
   washed out in Blender's default, AgX.
-- Brushes that glow in Open Brush need a Glare node in the compositor to spread their light.
+- Blender doesn't spread light from bright things by itself. `open_brush_materials.glow.add_glow(scene)` adds a
+  Glare node to the scene's compositing that looks like Open Brush's bloom. To see it in the viewport, turn on
+  Compositor in the viewport's shading options.
 - Particles turn to face the scene's camera. They look wrong from other angles, including in the viewport
   unless you look through the camera.
 - Animated brushes follow the timeline. Ones that react to sound move as they do when it's quiet.
@@ -50,7 +52,7 @@ blender-tilt-importer makes its meshes.
 These differ from Open Brush:
 
 - Overlapping see-through strokes blend in linear light, so they add up a little differently.
-- Brightness is limited to 3 times white. Open Brush goes far higher, but only to control its glow.
+- Brightness is limited to 10 times white, so the brightest brushes glow less than in Open Brush.
 - Toon has no outline.
 - Strokes don't play back how they were painted, and particles have already spread out.
 - Lacewing and Marbled Rainbow are missing a texture that three-icosa doesn't have.
@@ -63,6 +65,7 @@ These differ from Open Brush:
 | `expr.py` | Holds those calculations, and simplifies them |
 | `brushes.py` | Runs each brush's shaders, with stand-ins for lighting and the camera |
 | `nodes.py`, `build.py` | Make the nodes in Blender |
+| `glow.py` | Sets up the compositor |
 | `data/` | Shaders, textures and settings copied from three-icosa |
 
 To update `data/`, with a copy of three-icosa next to this repo:
